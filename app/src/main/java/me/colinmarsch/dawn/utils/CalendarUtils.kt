@@ -29,3 +29,13 @@ fun Calendar.setSavedTime(prefsHelper: PreferencesHelper) {
         prefsHelper.getSavedMinute()
     )
 }
+
+/** A one-shot alarm at the next occurrence of the chosen local time. */
+fun nextAlarmTime(now: Calendar, hour: Int, minute: Int): Calendar =
+    (now.clone() as Calendar).apply {
+        set(Calendar.HOUR_OF_DAY, hour)
+        set(Calendar.MINUTE, minute)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+        if (timeInMillis <= now.timeInMillis) add(Calendar.DATE, 1)
+    }

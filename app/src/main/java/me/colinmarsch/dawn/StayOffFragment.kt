@@ -1,6 +1,17 @@
 package me.colinmarsch.dawn
 
+import android.Manifest
 import android.app.AlarmManager
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
+import me.colinmarsch.dawn.utils.canSchedulePrecisely
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -22,14 +33,19 @@ import me.colinmarsch.dawn.NotificationHelper.Companion.Channel.ALARM
 import me.colinmarsch.dawn.receiver.AlarmReceiver
 import me.colinmarsch.dawn.utils.hourText
 import me.colinmarsch.dawn.utils.minuteText
-import me.colinmarsch.dawn.utils.setSavedTime
+import me.colinmarsch.dawn.utils.nextAlarmTime
 import java.util.*
 
 class StayOffFragment : Fragment() {
     private lateinit var alarmManager: AlarmManager
     private lateinit var stayOffTimePicker: NumberPicker
     private lateinit var toggleButton: Button
-    private var pendingIntent: PendingIntent? = null
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && isAdded) onSetAlarmClicked()
+        else if (isAdded) AlertDialog.Builder(requireContext()).setMessage(R.string.notifications_required)
+            .setPositiveButton(R.string.open_settings) { _, _ -> openNotificationSettings() }
+            .setNegativeButton(android.R.string.cancel, null).show()
+    }
 
     private lateinit var prefsHelper: PreferencesHelper
 
@@ -62,17 +78,55 @@ class StayOffFragment : Fragment() {
         }
     }
 
-    private fun onSetAlarmClicked() {
-        val alarmIntent = Intent(context, AlarmReceiver::class.java)
-        alarmIntent.putExtra("CASE", "ALARM")
-        val mainIntent = Intent(context, MainActivity::class.java)
-        val calendar = Calendar.getInstance()
-        calendar.setSavedTime(prefsHelper)
-        calendar.set(Calendar.SECOND, 0)
-        if (calendar.timeInMillis < System.currentTimeMillis()) {
-            calendar.add(Calendar.DATE, 1)
+    private fun onSetAlarmClicked(skipFullScreenCheck: Boolean = false) {
+        val context = requireContext()
+        val notifications = context.getSystemService(NotificationManager::class.java) ?: return
+        if (!alarmManager.canSchedulePrecisely()) {
+            AlertDialog.Builder(context)
+                .setMessage(R.string.exact_alarm_required)
+                .setPositiveButton(R.string.open_settings) { _, _ ->
+                    if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
         }
-
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            if (shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                AlertDialog.Builder(context).setMessage(R.string.notifications_required)
+                    .setPositiveButton(R.string.open_settings) { _, _ -> openNotificationSettings() }
+                    .setNegativeButton(android.R.string.cancel, null).show()
+            } else {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            return
+        }
+        NotificationHelper.createNotificationChannel(context, NotificationHelper.Companion.Channel.RINGING)
+        val ringingBlocked = Build.VERSION.SDK_INT >= 26 &&
+            notifications.getNotificationChannel(NotificationHelper.RINGING_CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled() || ringingBlocked) {
+            AlertDialog.Builder(context).setMessage(R.string.notifications_required)
+                .setPositiveButton(R.string.open_settings) { _, _ -> openNotificationSettings() }
+                .setNegativeButton(android.R.string.cancel, null).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 34 && !notifications.canUseFullScreenIntent() && !skipFullScreenCheck) {
+            AlertDialog.Builder(context).setMessage(R.string.fullscreen_alarm_explanation)
+                .setPositiveButton(R.string.open_settings) { _, _ ->
+                    startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
+                }
+                .setNeutralButton(R.string.continue_without_fullscreen) { _, _ -> onSetAlarmClicked(true) }
+                .setNegativeButton(android.R.string.cancel, null).show()
+            return
+        }
+        val mainIntent = Intent(context, MainActivity::class.java)
+        val calendar = nextAlarmTime(Calendar.getInstance(), prefsHelper.getSavedHour(), prefsHelper.getSavedMinute())
+        setStayOffTime()
+        if (!AlarmSchedule.schedule(context, calendar.timeInMillis)) {
+            Toast.makeText(context, R.string.exact_alarm_required, Toast.LENGTH_LONG).show()
+            return
+        }
         val hour = calendar.hourText()
         val minute = calendar.minuteText()
         val amPM = calendar.get(Calendar.AM_PM) == Calendar.AM
@@ -89,11 +143,11 @@ class StayOffFragment : Fragment() {
             context,
             NotificationHelper.DISMISS_ALARM_ID,
             alarmDismissIntent,
-            0
+            PendingIntent.FLAG_IMMUTABLE
         )
 
         val pendingMainIntent =
-            PendingIntent.getActivity(context, NotificationHelper.TIME_NOTIF_ID, mainIntent, 0)
+            PendingIntent.getActivity(context, NotificationHelper.TIME_NOTIF_ID, mainIntent, PendingIntent.FLAG_IMMUTABLE)
         NotificationHelper.createNotificationChannel(requireContext(), ALARM)
         val builder = NotificationCompat.Builder(requireContext(), ALARM_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif)
@@ -107,20 +161,20 @@ class StayOffFragment : Fragment() {
             .addAction(R.drawable.ic_launcher_foreground, "Dismiss", pendingDismissIntent)
 
         with(NotificationManagerCompat.from(requireContext())) {
-            notify(NotificationHelper.TIME_NOTIF_ID, builder.build())
+            NotificationHelper.post(requireContext(), NotificationHelper.TIME_NOTIF_ID, builder.build())
         }
 
-        pendingIntent =
-            PendingIntent.getBroadcast(context, NotificationHelper.ALARM_ID, alarmIntent, 0)
-        alarmManager.setAlarmClock(
-            AlarmManager.AlarmClockInfo(
-                calendar.timeInMillis,
-                pendingIntent
-            ), pendingIntent
-        )
-
-        setStayOffTime()
         finishAffinity(requireActivity())
+    }
+
+    private fun openNotificationSettings() {
+        val context = requireContext()
+        val intent = if (Build.VERSION.SDK_INT >= 26) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+        }
+        startActivity(intent)
     }
 
     private fun setStayOffTime() = prefsHelper.setStayOffTime(stayOffTimePicker.value * 60000L)

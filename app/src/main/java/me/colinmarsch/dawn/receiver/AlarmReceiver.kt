@@ -27,6 +27,7 @@ import me.colinmarsch.dawn.NotificationHelper.Companion.STREAK_CHANNEL_ID
 import me.colinmarsch.dawn.NotificationHelper.Companion.SUCCESS_STREAK_NOTIF_ID
 import me.colinmarsch.dawn.NotificationHelper.Companion.TIME_NOTIF_ID
 import me.colinmarsch.dawn.utils.cancelAlarm
+import me.colinmarsch.dawn.utils.scheduleRoutine
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -38,35 +39,17 @@ class AlarmReceiver : BroadcastReceiver() {
         val prefsHelper = RealPreferencesHelper(context)
         when (intent.getStringExtra("CASE")) {
             "ALARM" -> {
-                NotificationHelper.createNotificationChannel(context, ALARM)
-                MediaHandler.startAlarm(context)
-
-                val alarmIntent = Intent(context, AlarmActivity::class.java)
-                val pendingIntent =
-                    PendingIntent.getActivity(context, 0, alarmIntent, FLAG_UPDATE_CURRENT)
-
-                val stopIntent = Intent(context, AlarmReceiver::class.java).apply {
-                    putExtra("CASE", "STOP")
-                }
-                val pendingStopIntent =
-                    PendingIntent.getBroadcast(context, 0, stopIntent, FLAG_UPDATE_CURRENT)
-
-                val builder = NotificationCompat.Builder(context, ALARM_CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_notif)
-                    .setColor(Color.argb(1, 221, 182, 57))
-                    .setContentTitle("Good Morning!")
-                    .setContentText("Tap to stop the alarm")
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setCategory(NotificationCompat.CATEGORY_ALARM)
-                    .setAutoCancel(true)
-                    .setFullScreenIntent(pendingIntent, true)
-                    .addAction(R.drawable.ic_launcher_foreground, "Stop Alarm", pendingStopIntent)
-
-                with(NotificationManagerCompat.from(context)) {
+                val scheduled = AlarmSchedule.scheduledAt(context)
+                // Ignore late callbacks from alarms already dismissed or superseded.
+                if (scheduled <= 0L || scheduled != intent.getLongExtra(AlarmSchedule.SCHEDULED_AT, 0L)) return
+                AlarmSchedule.clear(context)
+                NotificationManagerCompat.from(context).apply {
                     cancel(TIME_NOTIF_ID)
                     cancel(SNOOZE_NOTIF_ID)
-                    notify(NOTIF_ID, builder.build())
                 }
+                androidx.core.content.ContextCompat.startForegroundService(
+                    context, Intent(context, AlarmService::class.java)
+                )
             }
             "STAY" -> {
                 NotificationHelper.createNotificationChannel(context, ALARM)
@@ -75,7 +58,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     putExtra("WHEN_TIME", breatherTime)
                 }
                 val pendingIntent =
-                    PendingIntent.getActivity(context, 0, stayInIntent, FLAG_UPDATE_CURRENT)
+                    PendingIntent.getActivity(context, 0, stayInIntent, FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                 val builder = NotificationCompat.Builder(context, ALARM_CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_notif)
                     .setColor(Color.argb(1, 221, 182, 57))
@@ -89,19 +72,15 @@ class AlarmReceiver : BroadcastReceiver() {
 
                 with(NotificationManagerCompat.from(context)) {
                     cancel(DELAY_NOTIF_ID)
-                    notify(STAY_NOTIF_ID, builder.build())
+                    NotificationHelper.post(context, STAY_NOTIF_ID, builder.build())
                 }
 
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 val breatherIntent = Intent(context, AlarmReceiver::class.java)
                 breatherIntent.putExtra("CASE", "BREATHER")
                 val alarmPendingIntent =
-                    PendingIntent.getBroadcast(context, BREATHER_CANCEL_ID, breatherIntent, 0)
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    breatherTime + 5000L,
-                    alarmPendingIntent
-                )
+                    PendingIntent.getBroadcast(context, BREATHER_CANCEL_ID, breatherIntent, PendingIntent.FLAG_IMMUTABLE)
+                alarmManager.scheduleRoutine(breatherTime + 5000L, alarmPendingIntent)
             }
             "STREAK" -> {
                 NotificationHelper.createNotificationChannel(context, STREAK)
@@ -121,7 +100,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     && !newSuccessfulDaysSet.contains(currentDay)
                 ) {
                     with(NotificationManagerCompat.from(context)) {
-                        notify(SUCCESS_STREAK_NOTIF_ID, builder.build())
+                        NotificationHelper.post(context, SUCCESS_STREAK_NOTIF_ID, builder.build())
                     }
 
                     prefsHelper.recordSuccessfulDay()
@@ -134,7 +113,7 @@ class AlarmReceiver : BroadcastReceiver() {
                         .setContentText("Only the first alarm per day counts!")
 
                     with(NotificationManagerCompat.from(context)) {
-                        notify(NO_IMPACT_NOTIF_ID, noImpactBuilder.build())
+                        NotificationHelper.post(context, NO_IMPACT_NOTIF_ID, noImpactBuilder.build())
                     }
                 }
             }
@@ -148,15 +127,18 @@ class AlarmReceiver : BroadcastReceiver() {
 
                 with(NotificationManagerCompat.from(context)) {
                     cancel(STAY_NOTIF_ID)
-                    notify(NotificationHelper.BROKE_STREAK_NOTIF_ID, builder.build())
+                    NotificationHelper.post(context, NotificationHelper.BROKE_STREAK_NOTIF_ID, builder.build())
                 }
 
-                prefsHelper.recordFailedDay()
-                prefsHelper.setStreak(0)
+                val today = SimpleDateFormat("dd-MMM-yyyy", Locale.getDefault()).format(Date())
+                if (today !in prefsHelper.getFailedDays() && today !in prefsHelper.getSuccessfulDays()) {
+                    prefsHelper.recordFailedDay()
+                    prefsHelper.setStreak(0)
+                }
             }
             "STOP" -> {
                 NotificationHelper.createNotificationChannel(context, STREAK)
-                MediaHandler.stopAlarm(context)
+                context.stopService(Intent(context, AlarmService::class.java))
 
                 val getUpDelayTime = prefsHelper.getGetUpDelayTime()
                 val whenTime = System.currentTimeMillis() + getUpDelayTime
@@ -168,7 +150,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     context,
                     NotificationHelper.STAY_IN_APP_ID,
                     inAppIntent,
-                    FLAG_UPDATE_CURRENT
+                    FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
                 val builder = NotificationCompat.Builder(context, STREAK_CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_notif)
@@ -185,7 +167,7 @@ class AlarmReceiver : BroadcastReceiver() {
 
                 with(NotificationManagerCompat.from(context)) {
                     cancel(NOTIF_ID)
-                    notify(DELAY_NOTIF_ID, builder.build())
+                    NotificationHelper.post(context, DELAY_NOTIF_ID, builder.build())
                 }
 
                 val stayIntent = Intent(context, AlarmReceiver::class.java).apply {
@@ -196,22 +178,17 @@ class AlarmReceiver : BroadcastReceiver() {
                     context,
                     NotificationHelper.STAY_ALARM_ID,
                     stayIntent,
-                    0
+                    PendingIntent.FLAG_IMMUTABLE
                 )
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    whenTime - 30000L,
-                    pendingIntent
-                )
+                alarmManager.scheduleRoutine(whenTime - 30000L, pendingIntent)
 
-                startActivity(context, inAppIntent, null)
             }
             "SNOOZE" -> {
                 NotificationHelper.createNotificationChannel(context, ALARM)
-                MediaHandler.stopAlarm(context)
-
                 val snoozeDuration = prefsHelper.getSnoozeDuration()
                 val whenTime = System.currentTimeMillis() + snoozeDuration
+                if (!AlarmSchedule.schedule(context, whenTime)) return
+                context.stopService(Intent(context, AlarmService::class.java))
                 val alarmDismissIntent = Intent(context, AlarmReceiver::class.java).also {
                     it.putExtra("CASE", "DISMISS")
                 }
@@ -219,7 +196,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     context,
                     NotificationHelper.DISMISS_ALARM_ID,
                     alarmDismissIntent,
-                    0
+                    PendingIntent.FLAG_IMMUTABLE
                 )
 
                 val builder = NotificationCompat.Builder(context, ALARM_CHANNEL_ID)
@@ -237,21 +214,14 @@ class AlarmReceiver : BroadcastReceiver() {
 
                 with(NotificationManagerCompat.from(context)) {
                     cancel(NOTIF_ID)
-                    notify(SNOOZE_NOTIF_ID, builder.build())
+                    NotificationHelper.post(context, SNOOZE_NOTIF_ID, builder.build())
                 }
 
-                val alarmIntent = Intent(context, AlarmReceiver::class.java)
-                alarmIntent.putExtra("CASE", "ALARM")
-                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                val pendingIntent = PendingIntent.getBroadcast(context, ALARM_ID, alarmIntent, 0)
-                alarmManager.setAlarmClock(
-                    AlarmManager.AlarmClockInfo(whenTime, pendingIntent),
-                    pendingIntent
-                )
             }
             "DISMISS" -> {
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 alarmManager.cancelAlarm(context, ALARM_ID)
+                AlarmSchedule.clear(context)
                 with(NotificationManagerCompat.from(context)) {
                     cancel(TIME_NOTIF_ID)
                     cancel(SNOOZE_NOTIF_ID)

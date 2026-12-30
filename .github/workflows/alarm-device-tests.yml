@@ -1,0 +1,85 @@
+name: Alarm device tests
+
+on:
+  pull_request:
+    branches: [ main ]
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  device-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ['31', '37.0']
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      IMAGE: system-images;android-${{ matrix.api }};google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK and emulator
+        run: |
+          SDK="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$SDK/cmdline-tools"
+          curl --fail --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip -o "$RUNNER_TEMP/android-tools.zip"
+          echo "004febf4fc1c08a429c3a8bb9811ce5b48c69652  $RUNNER_TEMP/android-tools.zip" | sha1sum -c -
+          unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$RUNNER_TEMP/dawn-sdk-tools"
+          mv "$RUNNER_TEMP/dawn-sdk-tools/cmdline-tools" "$SDK/cmdline-tools/latest"
+          export ANDROID_HOME="$SDK"
+          export ANDROID_SDK_ROOT="$SDK"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          printf '%s\n' "$SDK/platform-tools" "$SDK/emulator" "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          set +o pipefail
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" --licenses
+          set -o pipefail
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" "platforms;android-37.0" "build-tools;36.0.0" "platform-tools" "emulator" "$IMAGE"
+      - name: Enable emulator acceleration
+        run: |
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          emulator -accel-check
+      - name: Build instrumentation APK
+        run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Boot emulator and execute alarms
+        run: |
+          echo no | avdmanager create avd -n dawn-tests -k "$IMAGE" --force
+          emulator -avd dawn-tests -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 300 adb wait-for-device
+          timeout 360 bash -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = "1" ]; do sleep 5; done'
+          adb shell getprop ro.build.version.release
+          adb shell getprop ro.build.version.sdk
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          ./gradlew :app:connectedDebugAndroidTest
+      - name: Capture logs
+        if: always()
+        run: |
+          adb logcat -d > "$RUNNER_TEMP/dawn-logcat.txt" || true
+          adb shell dumpsys alarm > "$RUNNER_TEMP/dawn-alarms.txt" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alarm-tests-api-${{ matrix.api }}
+          path: |
+            app/build/outputs/androidTest-results/
+            app/build/reports/androidTests/
+            ${{ runner.temp }}/emulator.log
+            ${{ runner.temp }}/dawn-logcat.txt
+            ${{ runner.temp }}/dawn-alarms.txt
+      - name: Stop emulator
+        if: always()
+        run: adb emu kill || true

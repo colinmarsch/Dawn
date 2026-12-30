@@ -4,81 +4,110 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
-import android.widget.Toast
-import android.widget.Toast.LENGTH_LONG
-import androidx.core.content.ContextCompat.getSystemService
-import androidx.core.net.toUri
-import java.io.IOException
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.PowerManager
+
+private fun alarmSoundCandidates(context: Context): List<Uri> = listOfNotNull(
+    RealPreferencesHelper(context).getRingtonePath()?.let(Uri::parse),
+    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+    Uri.parse("android.resource://" + context.packageName + "/" + R.raw.dawn_alarm_fallback)
+).distinct()
+
+internal class AlarmPlayback(private val context: Context) {
+    private var player: MediaPlayer? = null
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var previousVolume: Int? = null
+    private var appliedVolume: Int? = null
+
+    fun start(loop: Boolean) {
+        stop()
+        val prefs = RealPreferencesHelper(context)
+        val candidates = alarmSoundCandidates(context)
+        val volume = prefs.getVolume().coerceIn(1, 7) / 7f
+        val stream = AudioManager.STREAM_ALARM
+        val targetVolume = (audioManager.getStreamMaxVolume(stream) * volume).toInt().coerceAtLeast(1)
+        try {
+            previousVolume = audioManager.getStreamVolume(stream)
+            audioManager.setStreamVolume(stream, targetVolume, 0)
+            appliedVolume = audioManager.getStreamVolume(stream)
+        } catch (_: SecurityException) {
+            previousVolume = null
+            appliedVolume = null
+        }
+        fun tryUri(index: Int): Boolean {
+            if (index >= candidates.size) return false
+            val uri = candidates[index]
+            val candidate = MediaPlayer()
+            return try {
+                candidate.setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                candidate.setDataSource(context, uri)
+                candidate.isLooping = loop
+                candidate.setVolume(1f, 1f)
+                if (loop) candidate.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
+                candidate.setOnPreparedListener { if (player === it) it.start() }
+                candidate.setOnErrorListener { mp, _, _ ->
+                    if (player === mp) {
+                        mp.release()
+                        player = null
+                        if (!tryUri(index + 1)) stop()
+                    }
+                    true
+                }
+                player = candidate
+                candidate.prepareAsync()
+                true
+            } catch (_: Exception) {
+                candidate.release()
+                if (player === candidate) player = null
+                tryUri(index + 1)
+            }
+        }
+        if (!tryUri(0)) stop()
+    }
+
+    fun stop() {
+        player?.release()
+        player = null
+        val previous = previousVolume
+        if (previous != null && audioManager.getStreamVolume(AudioManager.STREAM_ALARM) == appliedVolume) {
+            try {
+                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, previous, 0)
+            } catch (_: SecurityException) {
+                // Do not crash if system audio policy prevents restoring the volume.
+            }
+        }
+        previousVolume = null
+        appliedVolume = null
+    }
+}
 
 object MediaHandler {
-    private var mediaPlayer: MediaPlayer? = null
-    private var userVolume = 0 // TODO(colinmarsch) is there a better way to handle this?
+    private var preview: AlarmPlayback? = null
 
     fun startAlarm(context: Context) {
-        if (mediaPlayer?.isPlaying == true) return
-
-        val audioManager = getSystemService(context, AudioManager::class.java) as AudioManager
-        userVolume = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
-
-        // Retrieve default ringtone file URI
-        val prefsHelper = RealPreferencesHelper(context)
-        val myUri = prefsHelper.getRingtonePath()!!.toUri()
-
-        // Set up MediaPlayer asynchronously
-        mediaPlayer = mediaPlayer ?: MediaPlayer()
-        class Listener : MediaPlayer.OnPreparedListener {
-            override fun onPrepared(mp: MediaPlayer) {
-                mp.start()
-                val savedVolume = prefsHelper.getVolume()
-                audioManager.setStreamVolume(
-                    AudioManager.STREAM_ALARM,
-                    (audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM) * (savedVolume / 7.toDouble())).toInt(),
-                    AudioManager.FLAG_PLAY_SOUND
-                )
-            }
-        }
-        mediaPlayer?.apply {
-            setOnPreparedListener(Listener())
-            val audioAttributes =
-                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
-            setAudioAttributes(audioAttributes)
-            try {
-                setDataSource(context, myUri)
-                prepareAsync()
-            } catch (e: IOException) {
-                Toast.makeText(context, context.getString(R.string.switch_ringtone), LENGTH_LONG)
-                    .show()
-                e.printStackTrace()
-            }
-        }
+        stopAlarm(context)
+        preview = AlarmPlayback(context.applicationContext).also { it.start(loop = false) }
     }
 
     fun stopAlarm(context: Context) {
-        mediaPlayer?.stop()
-        mediaPlayer?.reset()
-        mediaPlayer?.release()
-        mediaPlayer = null
-        val audioManager = getSystemService(context, AudioManager::class.java) as AudioManager
-        audioManager.setStreamVolume(
-            AudioManager.STREAM_ALARM,
-            userVolume,
-            AudioManager.FLAG_PLAY_SOUND
-        )
+        preview?.stop()
+        preview = null
     }
 
     fun validRingtoneSet(context: Context): Boolean {
-        // Retrieve default ringtone file URI
-        val prefsHelper = RealPreferencesHelper(context)
-        val testUri = prefsHelper.getRingtonePath()?.toUri() ?: return false
-
-        try {
-            val testPlayer = MediaPlayer()
-            testPlayer.setDataSource(context, testUri)
-            testPlayer.release()
-        } catch (e: Exception) {
-            return false
+        return alarmSoundCandidates(context).any { uri ->
+            val player = MediaPlayer()
+            try {
+                player.setDataSource(context, uri)
+                true
+            } catch (_: Exception) {
+                false
+            } finally {
+                player.release()
+            }
         }
-
-        return true
     }
 }

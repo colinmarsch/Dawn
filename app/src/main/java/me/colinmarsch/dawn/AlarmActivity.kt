@@ -16,6 +16,7 @@ class AlarmActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.alarm_activity)
+        applySystemBarInsets()
 
         val keyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -41,6 +42,10 @@ class AlarmActivity : AppCompatActivity() {
             putExtra("CASE", case)
         }
         sendBroadcast(stopIntent)
+        if (case == "STOP") {
+            val whenTime = System.currentTimeMillis() + RealPreferencesHelper(this).getGetUpDelayTime()
+            startActivity(Intent(this, InAppActivity::class.java).putExtra("WHEN_TIME", whenTime))
+        }
         finish()
     }
 }

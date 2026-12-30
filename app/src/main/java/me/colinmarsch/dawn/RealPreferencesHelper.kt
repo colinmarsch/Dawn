@@ -44,7 +44,7 @@ class RealPreferencesHelper(val context: Context) : PreferencesHelper {
         }
     }
 
-    override fun getVolume(): Int = sharedPrefs.getInt(SAVED_VOLUME_KEY, 0)
+    override fun getVolume(): Int = sharedPrefs.getInt(SAVED_VOLUME_KEY, 5)
 
     override fun setVolume(volume: Int) {
         with(sharedPrefs.edit()) {
@@ -82,8 +82,8 @@ class RealPreferencesHelper(val context: Context) : PreferencesHelper {
 
     override fun getRingtonePath(): String? {
         val defaultUri =
-            RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
-        return sharedPrefs.getString(RINGTONE_KEY, defaultUri.path)
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        return sharedPrefs.getString(RINGTONE_KEY, defaultUri.toString())
     }
 
     override fun setRingtonePath(path: String) {

@@ -9,9 +9,7 @@ import android.view.View
 import android.view.Window
 import android.widget.Button
 import android.widget.TextView
-import com.kizitonwose.calendarview.CalendarView
-import com.kizitonwose.calendarview.utils.next
-import com.kizitonwose.calendarview.utils.previous
+import com.kizitonwose.calendar.view.CalendarView
 import java.time.DayOfWeek
 import java.time.YearMonth
 import java.time.format.TextStyle
@@ -44,13 +42,13 @@ class StreaksDialog(context: Context) : Dialog(context) {
         leftArrow = findViewById(R.id.left_arrow)
         leftArrow.setOnClickListener {
             calendar.findFirstVisibleMonth()?.let {
-                calendar.smoothScrollToMonth(it.yearMonth.previous)
+                calendar.smoothScrollToMonth(it.yearMonth.minusMonths(1))
             }
         }
         rightArrow = findViewById(R.id.right_arrow)
         rightArrow.setOnClickListener {
             calendar.findFirstVisibleMonth()?.let {
-                calendar.smoothScrollToMonth(it.yearMonth.next)
+                calendar.smoothScrollToMonth(it.yearMonth.plusMonths(1))
             }
         }
         monthText = findViewById(R.id.calendarMonthText)
@@ -64,7 +62,7 @@ class StreaksDialog(context: Context) : Dialog(context) {
                     R.string.month_title_text, month.yearMonth.month.getDisplayName(
                         TextStyle.FULL,
                         Locale.getDefault()
-                    ), month.year
+                    ), month.yearMonth.year
                 )
             }
 

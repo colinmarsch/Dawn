@@ -138,4 +138,12 @@
         <item>MONDAY</item>
         <item>SATURDAY</item>
     </string-array>
+    <string name="notifications_required">Dawn needs alarm notifications so you can stop or snooze your alarm. Enable notifications in Settings, then tap Set alarm again.</string>
+    <string name="exact_alarm_required">Enable exact alarms in Settings so Dawn can wake you at the selected time, then tap Set alarm again.</string>
+    <string name="fullscreen_alarm_explanation">Allow full-screen alarm alerts to show Dawn on the lock screen. Without this access, you will need to open the alarm notification to stop or snooze.</string>
+    <string name="open_settings">Open settings</string>
+    <string name="continue_without_fullscreen">Continue without full screen</string>
+    <string name="privacy_policy_title">Privacy policy</string>
+    <string name="privacy_policy_summary">How Dawn handles your data</string>
+    <string name="privacy_policy_text">Dawn stores alarm preferences, routine settings and streak history on your device. Dawn does not include advertising, analytics, accounts or a server that receives your data. Android may back up app preferences according to your device settings. If you choose Send feedback, your browser opens a Google Form; any information you submit there is handled by Google and the developer. You can delete local Dawn data in Android Settings.</string>
 </resources>

@@ -8,6 +8,8 @@ import androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
 import androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
 import androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
 import androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode
+import androidx.appcompat.app.AlertDialog
+import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceManager
 
@@ -16,6 +18,14 @@ class SettingsFragment : PreferenceFragmentCompat(), OnSharedPreferenceChangeLis
         val preferenceManager: PreferenceManager = preferenceManager
         preferenceManager.sharedPreferencesName = RealPreferencesHelper.SHARED_PREFS_FILE
         setPreferencesFromResource(R.xml.settings, rootKey)
+        findPreference<Preference>("privacy_policy")?.setOnPreferenceClickListener {
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.privacy_policy_title)
+                .setMessage(R.string.privacy_policy_text)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            true
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
