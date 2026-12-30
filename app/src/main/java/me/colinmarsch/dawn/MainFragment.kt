@@ -22,6 +22,10 @@ class MainFragment : Fragment() {
     private lateinit var prefsHelper: PreferencesHelper
 
     private var previewPlaying = false
+    private val stopPreview = Runnable {
+        context?.let(MediaHandler::stopAlarm)
+        previewPlaying = false
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -88,10 +92,7 @@ class MainFragment : Fragment() {
                     if (!previewPlaying && seekBar.progress != 0) {
                         MediaHandler.startAlarm(view.context)
                         previewPlaying = true
-                        seekBar.postDelayed({
-                            MediaHandler.stopAlarm(requireContext())
-                            previewPlaying = false
-                        }, 2000)
+                        seekBar.postDelayed(stopPreview, 2000)
                     }
                 } else {
                     Toast.makeText(
@@ -112,7 +113,7 @@ class MainFragment : Fragment() {
                 val ringtonePath = uri.toString()
                 prefsHelper.setRingtonePath(ringtonePath)
             }
-            val ringtone = RingtoneManager.getRingtone(context, uri)
+            val ringtone = RingtoneManager.getRingtone(context, uri) ?: return
             val title = ringtone.getTitle(context)
             ringtoneLabel.text = getString(R.string.current_ringtone, title)
 
@@ -120,6 +121,15 @@ class MainFragment : Fragment() {
         }
     }
 
+    override fun onDestroyView() {
+        ringtoneVolume.removeCallbacks(stopPreview)
+        if (previewPlaying) {
+            MediaHandler.stopAlarm(requireContext())
+            previewPlaying = false
+        }
+        super.onDestroyView()
+    }
+
     private val shouldConfirmTimeSelection: Boolean
-        get() = prefsHelper.getSavedHour() > 13 && prefsHelper.getPmConfirmationSetting()
+        get() = prefsHelper.getSavedHour() >= 12 && prefsHelper.getPmConfirmationSetting()
 }

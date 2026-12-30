@@ -6,6 +6,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.Intent.ACTION_MY_PACKAGE_REPLACED
+import android.content.Intent.ACTION_BOOT_COMPLETED
+import me.colinmarsch.dawn.AlarmSchedule
 import android.graphics.Color
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -20,18 +22,17 @@ import java.util.*
 
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == ACTION_MY_PACKAGE_REPLACED) {
-            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            if (alarmManager.nextAlarmClock?.showIntent?.creatorPackage == context.packageName) {
+        if (intent.action != ACTION_MY_PACKAGE_REPLACED && intent.action != ACTION_BOOT_COMPLETED) return
+        val savedTime = AlarmSchedule.scheduledAt(context)
+        // Never create a new alarm from previously selected picker values. Only restore
+        // an actually scheduled future alarm after boot or package replacement.
+        if (savedTime <= System.currentTimeMillis()) {
+            AlarmSchedule.clear(context)
+            return
+        }
+        if (AlarmSchedule.schedule(context, savedTime)) {
                 val mainIntent = Intent(context, MainActivity::class.java)
-                val calendar = Calendar.getInstance()
-                val prefsHelper = RealPreferencesHelper(context)
-                calendar.setSavedTime(prefsHelper)
-                calendar.set(Calendar.SECOND, 0)
-                if (calendar.timeInMillis < System.currentTimeMillis()) {
-                    calendar.add(Calendar.DATE, 1)
-                }
-
+                val calendar = Calendar.getInstance().apply { timeInMillis = savedTime }
                 val hour = calendar.hourText()
                 val minute = calendar.minuteText()
                 val amPM = calendar.get(Calendar.AM_PM) == Calendar.AM
@@ -48,14 +49,14 @@ class UpdateReceiver : BroadcastReceiver() {
                     context,
                     NotificationHelper.DISMISS_ALARM_ID,
                     alarmDismissIntent,
-                    0
+                    PendingIntent.FLAG_IMMUTABLE
                 )
 
                 val pendingMainIntent = PendingIntent.getActivity(
                     context,
                     NotificationHelper.TIME_NOTIF_ID,
                     mainIntent,
-                    0
+                    PendingIntent.FLAG_IMMUTABLE
                 )
                 NotificationHelper.createNotificationChannel(
                     context,
@@ -78,9 +79,8 @@ class UpdateReceiver : BroadcastReceiver() {
                         )
 
                 with(NotificationManagerCompat.from(context)) {
-                    notify(NotificationHelper.TIME_NOTIF_ID, builder.build())
+                    NotificationHelper.post(context, NotificationHelper.TIME_NOTIF_ID, builder.build())
                 }
-            }
         }
     }
 }

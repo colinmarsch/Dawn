@@ -31,6 +31,7 @@ import me.colinmarsch.dawn.NotificationHelper.Companion.STREAK_CHANNEL_ID
 import me.colinmarsch.dawn.NotificationHelper.Companion.SUCCESS_STREAK_ALARM_ID
 import me.colinmarsch.dawn.receiver.AlarmReceiver
 import me.colinmarsch.dawn.utils.cancelAlarm
+import me.colinmarsch.dawn.utils.scheduleRoutine
 
 class InAppActivity : AppCompatActivity() {
 
@@ -38,12 +39,14 @@ class InAppActivity : AppCompatActivity() {
     private lateinit var getUpButton: Button
     private lateinit var description: TextView
     private var countdown: CountDownTimer? = null
+    private var stayUntil: Long = 0L
 
     private lateinit var prefsHelper: PreferencesHelper
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.in_app_activity)
+        applySystemBarInsets()
 
         prefsHelper = RealPreferencesHelper(this)
 
@@ -54,12 +57,25 @@ class InAppActivity : AppCompatActivity() {
             startCountdown()
         }
 
-        handleIntent(intent)
+        stayUntil = savedInstanceState?.getLong("STAY_UNTIL") ?: 0L
+        if (stayUntil > 0L) showStayCountdown(stayUntil)
+        else handleIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putLong("STAY_UNTIL", stayUntil)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        countdown?.cancel()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-
+        setIntent(intent)
+        stayUntil = 0L
         handleIntent(intent)
     }
 
@@ -68,7 +84,7 @@ class InAppActivity : AppCompatActivity() {
         val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
         val timeIsComplete = countDownTimerText.text == getString(R.string.in_app_complete)
         val stillOnScreenTime = description.text == getString(R.string.time_not_up_text)
-        if (powerManager.isInteractive && !timeIsComplete && !stillOnScreenTime) {
+        if (!isChangingConfigurations && powerManager.isInteractive && !timeIsComplete && !stillOnScreenTime) {
             NotificationHelper.createNotificationChannel(applicationContext, STREAK)
             val brokenBuilder = NotificationCompat.Builder(this, STREAK_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notif)
@@ -83,7 +99,7 @@ class InAppActivity : AppCompatActivity() {
             val currentDay: String = df.format(c)
             if (!newFailedDaysSet.contains(currentDay) && !newSuccessfulDaysSet.contains(currentDay)) {
                 with(NotificationManagerCompat.from(applicationContext)) {
-                    notify(BROKE_STREAK_NOTIF_ID, brokenBuilder.build())
+                    NotificationHelper.post(applicationContext, BROKE_STREAK_NOTIF_ID, brokenBuilder.build())
                 }
 
                 prefsHelper.recordFailedDay()
@@ -96,7 +112,7 @@ class InAppActivity : AppCompatActivity() {
                     .setContentText("Only the first alarm per day counts!")
 
                 with(NotificationManagerCompat.from(applicationContext)) {
-                    notify(NO_IMPACT_NOTIF_ID, noImpactBuilder.build())
+                    NotificationHelper.post(applicationContext, NO_IMPACT_NOTIF_ID, noImpactBuilder.build())
                 }
             }
 
@@ -152,16 +168,21 @@ class InAppActivity : AppCompatActivity() {
         getUpButton.visibility = GONE
         description.text = getString(R.string.stay_in_app_text)
 
-        val totalTime = prefsHelper.getStayOffTime()
-        val interval = 1000L
-
-        val whenTime = System.currentTimeMillis() + totalTime
+        val whenTime = System.currentTimeMillis() + prefsHelper.getStayOffTime()
+        stayUntil = whenTime
         val successStreakIntent = Intent(this, AlarmReceiver::class.java)
         successStreakIntent.putExtra("CASE", "STREAK")
         val pendingIntent =
-            PendingIntent.getBroadcast(this, SUCCESS_STREAK_ALARM_ID, successStreakIntent, 0)
-        alarmManager.setExactAndAllowWhileIdle(RTC_WAKEUP, whenTime, pendingIntent)
+            PendingIntent.getBroadcast(this, SUCCESS_STREAK_ALARM_ID, successStreakIntent, PendingIntent.FLAG_IMMUTABLE)
+        alarmManager.scheduleRoutine(whenTime, pendingIntent)
+        showStayCountdown(whenTime)
+    }
 
+    private fun showStayCountdown(whenTime: Long) {
+        getUpButton.visibility = GONE
+        description.text = getString(R.string.stay_in_app_text)
+        val totalTime = (whenTime - System.currentTimeMillis()).coerceAtLeast(0L)
+        val interval = 1000L
         countdown?.cancel()
         countdown = object : CountDownTimer(totalTime, interval) {
             override fun onTick(millisUntilFinished: Long) {

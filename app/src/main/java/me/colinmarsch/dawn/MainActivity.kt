@@ -1,6 +1,7 @@
 package me.colinmarsch.dawn
 
 import android.os.Bundle
+import android.content.Intent
 import android.view.Menu
 import android.view.MenuItem
 import android.widget.TextView
@@ -14,6 +15,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.main_content_host)
+        applySystemBarInsets()
 
         if (savedInstanceState == null) {
             val fragment = MainFragment()
@@ -34,6 +36,9 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
 
+        if (AlarmService.isRinging) {
+            startActivity(Intent(this, AlarmActivity::class.java))
+        }
         when (prefsHelper.getDarkModeSetting()) {
             "DEFAULT" -> setDefaultNightMode(MODE_NIGHT_FOLLOW_SYSTEM)
             "ON" -> setDefaultNightMode(MODE_NIGHT_YES)
@@ -45,9 +50,9 @@ class MainActivity : AppCompatActivity() {
         menuInflater.inflate(R.menu.main_menu, menu)
 
         val settingsItem = menu.findItem(R.id.settings_menu_option)
-        settingsItem.isVisible = supportFragmentManager.fragments.first() !is SettingsFragment
+        settingsItem.isVisible = supportFragmentManager.findFragmentById(R.id.main_content) !is SettingsFragment
         val streakItem = menu.findItem(R.id.streaks_menu_option)
-        val actionView = streakItem.actionView
+        val actionView = streakItem.actionView ?: return true
         val badgeTextView = actionView.findViewById<TextView>(R.id.streak_badge)
         val prefsHelper = RealPreferencesHelper(this)
         val currentStreak = prefsHelper.getStreak()
@@ -60,7 +65,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem) = when (item.itemId) {
         android.R.id.home -> {
-            onBackPressed()
+            onBackPressedDispatcher.onBackPressed()
             true
         }
         R.id.streaks_menu_option -> openStreaksScreen()
