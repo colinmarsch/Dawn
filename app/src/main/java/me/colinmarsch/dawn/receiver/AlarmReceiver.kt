@@ -39,6 +39,9 @@ class AlarmReceiver : BroadcastReceiver() {
         val prefsHelper = RealPreferencesHelper(context)
         when (intent.getStringExtra("CASE")) {
             "ALARM" -> {
+                val scheduled = AlarmSchedule.scheduledAt(context)
+                // Ignore late callbacks from alarms already dismissed or superseded.
+                if (scheduled <= 0L || scheduled != intent.getLongExtra(AlarmSchedule.SCHEDULED_AT, 0L)) return
                 AlarmSchedule.clear(context)
                 NotificationManagerCompat.from(context).apply {
                     cancel(TIME_NOTIF_ID)

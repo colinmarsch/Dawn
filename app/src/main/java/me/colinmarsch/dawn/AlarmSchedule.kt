@@ -8,6 +8,7 @@ import me.colinmarsch.dawn.receiver.AlarmReceiver
 import me.colinmarsch.dawn.utils.canSchedulePrecisely
 
 internal object AlarmSchedule {
+    const val SCHEDULED_AT = "SCHEDULED_AT"
     private const val TIME_KEY = "scheduled_alarm_at"
 
     private fun prefs(context: Context) =
@@ -23,7 +24,7 @@ internal object AlarmSchedule {
         val manager = context.getSystemService(AlarmManager::class.java) ?: return false
         if (!manager.canSchedulePrecisely()) return false
         val alarm = PendingIntent.getBroadcast(context, NotificationHelper.ALARM_ID,
-            Intent(context, AlarmReceiver::class.java).putExtra("CASE", "ALARM"),
+            Intent(context, AlarmReceiver::class.java).putExtra("CASE", "ALARM").putExtra(SCHEDULED_AT, at),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val show = PendingIntent.getActivity(context, NotificationHelper.TIME_NOTIF_ID,
             Intent(context, MainActivity::class.java),

@@ -135,6 +135,7 @@ class AlarmIntegrationTest {
             set(Calendar.MILLISECOND, 0)
         }
         prefs.edit()
+            .putString(RealPreferencesHelper.RINGTONE_KEY, "content://me.colinmarsch.dawn.missing/unavailable")
             .putInt(RealPreferencesHelper.SAVED_HOUR_KEY, selected.get(Calendar.HOUR_OF_DAY))
             .putInt(RealPreferencesHelper.SAVED_MINUTE_KEY, selected.get(Calendar.MINUTE))
             .commit()
@@ -142,11 +143,12 @@ class AlarmIntegrationTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         instrumentation.waitForIdleSync()
         for (id in listOf(R.id.choose_alarm_time_button, R.id.set_getup_delay, R.id.alarm_set_toggle)) {
-            instrumentation.runOnMainSync {
-                val button = activity.findViewById<View>(id)
-                assertNotNull("Expected setup step: " + context.resources.getResourceName(id), button)
-                assertTrue(button.performClick())
+            await("setup step " + context.resources.getResourceName(id)) {
+                var found = false
+                instrumentation.runOnMainSync { found = activity.findViewById<View>(id) != null }
+                found
             }
+            instrumentation.runOnMainSync { assertTrue(activity.findViewById<View>(id).performClick()) }
             instrumentation.waitForIdleSync()
         }
         assertEquals(selected.timeInMillis, AlarmSchedule.scheduledAt(context))
@@ -191,6 +193,9 @@ class AlarmIntegrationTest {
             AlarmSchedule.scheduledAt(context) == 0L && notification(NotificationHelper.TIME_NOTIF_ID) == null
         }
         assertNotEquals(time, manager.nextAlarmClock?.triggerTime)
+        // A delayed broadcast already in flight must not re-ring a cancelled alarm.
+        context.sendBroadcast(Intent(context, AlarmReceiver::class.java)
+            .putExtra("CASE", "ALARM").putExtra(AlarmSchedule.SCHEDULED_AT, time))
         SystemClock.sleep((time - System.currentTimeMillis() + 3_000L).coerceAtLeast(0L))
         assertFalse(isRinging())
         assertFalse(alarmAudioActive())
